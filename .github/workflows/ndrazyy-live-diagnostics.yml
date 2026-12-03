@@ -1,0 +1,38 @@
+name: NDRAZYY Live Runtime Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ndrazyy-live-diagnostics.yml'
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read live open.mp status and NPC creation logs
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: ${{ secrets.VPS_PORT || '22' }}
+          command_timeout: 5m
+          script: |
+            set +e
+            ROOT=/opt/omp-server/Server
+            echo '========== LIVE SERVICE =========='
+            systemctl status openmp --no-pager -l
+            echo '========== LIVE CONFIG =========='
+            python3 - "$ROOT/config.json" <<'PY'
+            import json,sys
+            d=json.load(open(sys.argv[1]))
+            print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
+            print("main_scripts",d.get("pawn",{}).get("main_scripts"))
+            PY
+            echo '========== CURRENT GAMEMODE FILES =========='
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
+            echo '========== LATEST OPEN.MP LOG =========='
+            journalctl -u openmp -n 200 --no-pager | grep -iE 'NDRAZYY|NPC|citizen|traffic|error|warning|pawn|script|gamemode|port|started|failed' | tail -n 120
+            echo '========== COMPLETE =========='
