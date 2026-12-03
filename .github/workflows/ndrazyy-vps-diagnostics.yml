@@ -31,6 +31,7 @@ jobs:
             import pathlib,re,sys
             p=pathlib.Path(sys.argv[1])
             s=p.read_text()
+            s=s.replace("#include <open.mp>", "#include <open.mp>\\n\\nforward CreateCityNPCBatch();\\nforward CreateCityTrafficBatch();", 1)
             if "g_CitizenCreateIndex" in s or "CreateCityNPCBatch" in s:
                 raise SystemExit("Batch patch already present; refusing duplicate patch.")
             s=s.replace("new g_CitizensCreated;","new g_CitizensCreated;\nnew g_CitizenCreateIndex;",1)
@@ -152,11 +153,26 @@ jobs:
             echo '========== 3. INSTALLER SAFETY CHECK =========='
             grep -nE 'max_players|READY=0|seq 1 90|Walking citizens created|Moving traffic drivers created|Public vehicles created' "$PKG/install.sh"
             grep -q 'READY=0' "$PKG/install.sh"
+            echo '========== 3B. FIX CONFIG FILE PERMISSIONS =========='
+            python3 - "$PKG/install.sh" <<'PY'
+            import pathlib,sys
+            p=pathlib.Path(sys.argv[1])
+            s=p.read_text()
+            needle="os.replace(tmp, path)"
+            if "os.chmod(tmp, 0o644)" not in s:
+                if needle not in s: raise SystemExit("Config atomic-write section not found; abort.")
+                s=s.replace(needle, "os.chmod(tmp, 0o644)\\n"+needle, 1)
+            p.write_text(s)
+            PY
+            grep -nE 'os.chmod|os.replace' "$PKG/install.sh"
             echo '========== 4. DEPLOY WITH AUTOMATIC ROLLBACK =========='
             cd "$PKG"
             bash ./install.sh
             echo '========== 5. VERIFY LIVE SERVER =========='
             systemctl is-active --quiet openmp
+            stat -c 'config permissions: %a owner: %U:%G' "$ROOT/config.json"
+            test -r "$ROOT/config.json"
+            runuser -u svc-omp-server -- test -r "$ROOT/config.json"
             journalctl -u openmp -n 200 --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NPC|error|Error|warning|Warning' | tail -n 100 || true
             ss -lunp | grep -E ':7777\b'
             python3 - "$ROOT/config.json" <<'PY'
