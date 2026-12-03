@@ -1,13 +1,13 @@
-name: NDRAZYY VPS Source Audit
+name: NDRAZYY CITY 500 Preflight
 
 on:
   workflow_dispatch:
 
 jobs:
-  audit:
+  preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect source and compiler safely
+      - name: Compile and inspect without touching live server
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -17,19 +17,28 @@ jobs:
           command_timeout: 10m
           script: |
             set +e
-            echo '========== PACKAGE FILES =========='
-            find /root/NDRAZYY_CITY_500 -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
-            echo '========== INSTALLER FULL =========='
-            cat /root/NDRAZYY_CITY_500/install.sh
-            echo '========== SOURCE FULL =========='
-            cat /root/NDRAZYY_CITY_500/gamemodes/NDRAZYY_CITY.pwn
-            echo '========== PAWNCC LOCATIONS =========='
-            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f -name pawncc -executable -print 2>/dev/null || true
-            echo '========== PAWNC LOCATIONS =========='
-            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f -name pawnc -executable -print 2>/dev/null || true
-            echo '========== QAWNO CONTENTS =========='
-            ls -lah /opt/omp-server/Server/qawno 2>&1
-            echo '========== CURRENT SOURCE HEADER =========='
-            sed -n '1,240p' /opt/omp-server/Server/gamemodes/NDRAZYY_CITY.pwn
-            echo '========== SERVER FILES =========='
-            ls -lah /opt/omp-server/Server/gamemodes
+            ROOT=/opt/omp-server/Server
+            PKG=/root/NDRAZYY_CITY_500
+            TMP=/tmp/ndrazyy-city-preflight
+            mkdir -p "$TMP"
+            cp "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$TMP/NDRAZYY_CITY.pwn"
+            echo '========== PACKAGE QA REPORT =========='
+            cat "$PKG/QA_REPORT.txt"
+            echo '========== FUNCTION DUPLICATE COUNTS =========='
+            grep -nE '^(public |stock )?[A-Za-z_][A-Za-z0-9_]*\([^;]*\)$' "$TMP/NDRAZYY_CITY.pwn" | sort
+            echo '========== COMPILER TEST (TEMP ONLY) =========='
+            cd "$ROOT"
+            export LD_LIBRARY_PATH="$ROOT/qawno${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ./qawno/pawncc "$TMP/NDRAZYY_CITY.pwn" -i"$ROOT/qawno/include" -o"$TMP/NDRAZYY_CITY.amx" 2>&1
+            RC=$?
+            echo "COMPILE_EXIT=$RC"
+            if [ -s "$TMP/NDRAZYY_CITY.amx" ]; then
+              ls -lh "$TMP/NDRAZYY_CITY.amx"
+              file "$TMP/NDRAZYY_CITY.amx"
+            else
+              echo 'NO_AMX_OUTPUT'
+            fi
+            echo '========== LIVE SERVER UNTOUCHED =========='
+            systemctl is-active openmp
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.amx" "$ROOT/gamemodes/NDRAZYY_CITY.pwn"
+            exit 0
