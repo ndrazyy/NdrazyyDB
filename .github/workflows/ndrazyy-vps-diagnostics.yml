@@ -1,4 +1,4 @@
-name: NDRAZYY CITY 500 Startup Diagnostics
+name: NDRAZYY CITY 500 Deploy and Verify
 
 on:
   workflow_dispatch:
@@ -8,39 +8,104 @@ on:
       - '.github/workflows/ndrazyy-vps-diagnostics.yml'
 
 jobs:
-  diagnose:
+  deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Read rollback and startup logs only
+      - name: Compile, install with extended startup wait, and verify
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
           port: ${{ secrets.VPS_PORT || '22' }}
-          command_timeout: 5m
+          command_timeout: 15m
           script: |
-            set +e
+            set -Eeuo pipefail
             ROOT=/opt/omp-server/Server
-            echo '========== SERVICE =========='
-            systemctl status openmp --no-pager -l
-            echo '========== RECENT JOURNAL =========='
-            journalctl -u openmp -n 240 --no-pager
-            echo '========== CURRENT CONFIG =========='
+            PKG=/root/NDRAZYY_CITY_500
+            TMP=/tmp/ndrazyy-city-preflight
+            mkdir -p "$TMP"
+            echo '========== COMPILE PREFLIGHT =========='
+            cp "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$TMP/NDRAZYY_CITY.pwn"
+            cd "$ROOT"
+            export LD_LIBRARY_PATH="$ROOT/qawno${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ./qawno/pawncc "$TMP/NDRAZYY_CITY.pwn" -i"$ROOT/qawno/include" -o"$TMP/NDRAZYY_CITY.amx"
+            test -s "$TMP/NDRAZYY_CITY.amx"
+            ls -lh "$TMP/NDRAZYY_CITY.amx"
+            echo '========== PATCH SAFE INSTALLER =========='
+            cp -a "$PKG/install.sh" "$PKG/install.sh.predeploy-backup"
+            python3 - "$PKG/install.sh" <<'PY'
+            import pathlib, sys
+            p = pathlib.Path(sys.argv[1])
+            s = p.read_text()
+            s = s.replace("data['max_players'] = 504", "data['max_players'] = 600")
+            old = '''START_TIME="$(date --iso-8601=seconds)"
+            systemctl start "$SERVICE"
+            sleep 20
+            if ! systemctl is-active --quiet "$SERVICE"; then
+              echo "Service openmp tidak aktif setelah restart."
+              false
+            fi
+            LOGS="$(journalctl -u "$SERVICE" --since "$START_TIME" --no-pager)"
+            if ! grep -q "NDRAZYY CITY v1.0 - 500 NPC population build" <<<"$LOGS"; then
+              echo "Gamemode marker tidak ditemukan. Periksa log server."
+              false
+            fi
+            if ! grep -q "Walking citizens created: 440 / 440" <<<"$LOGS"; then
+              echo "Tidak semua 440 warga berhasil dibuat. Instalasi dibatalkan."
+              false
+            fi
+            if ! grep -q "Moving traffic drivers created: 60 / 60" <<<"$LOGS"; then
+              echo "Tidak semua 60 pengemudi berhasil dibuat. Instalasi dibatalkan."
+              false
+            fi'''
+            new = '''START_TIME="$(date --iso-8601=seconds)"
+            systemctl start "$SERVICE"
+            READY=0
+            for attempt in $(seq 1 90); do
+              if ! systemctl is-active --quiet "$SERVICE"; then
+                echo "Service openmp tidak aktif saat menunggu startup."
+                false
+              fi
+              LOGS="$(journalctl -u "$SERVICE" --since "$START_TIME" --no-pager)"
+              if grep -q "NDRAZYY CITY v1.0 - 500 NPC population build" <<<"$LOGS" \\
+                && grep -q "Walking citizens created: 440 / 440" <<<"$LOGS" \\
+                && grep -q "Moving traffic drivers created: 60 / 60" <<<"$LOGS"; then
+                READY=1
+                break
+              fi
+              sleep 2
+            done
+            if [[ "$READY" -ne 1 ]]; then
+              echo "Gamemode belum menyelesaikan startup dalam 180 detik; rollback."
+              journalctl -u "$SERVICE" --since "$START_TIME" --no-pager | tail -n 120
+              false
+            fi
+            if ! grep -q "Public vehicles created: 54" <<<"$LOGS"; then
+              echo "54 kendaraan publik belum terverifikasi; rollback."
+              false
+            fi'''
+            if old not in s:
+                raise SystemExit("Blok startup installer tidak cocok; batal tanpa deploy.")
+            s = s.replace(old, new, 1)
+            p.write_text(s)
+            PY
+            grep -nE 'max_players|READY=0|seq 1 90|Public vehicles created' "$PKG/install.sh"
+            echo '========== INSTALL WITH AUTOMATIC ROLLBACK =========='
+            cd "$PKG"
+            bash ./install.sh
+            echo '========== POST-INSTALL CHECKS =========='
+            systemctl is-active --quiet openmp
+            journalctl -u openmp -n 150 --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NPC|error|Error|warning|Warning' | tail -n 80 || true
+            ss -lunp | grep -E ':7777\b'
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.amx"
             python3 - "$ROOT/config.json" <<'PY'
             import json,sys
             d=json.load(open(sys.argv[1]))
-            print("max_players:",d.get("max_players"))
-            print("max_bots:",d.get("max_bots"))
-            print("pawn:",d.get("pawn"))
-            print("npc:",d.get("npc"))
+            print("max_players =",d.get("max_players"))
+            print("max_bots =",d.get("max_bots"))
+            print("main_scripts =",d.get("pawn",{}).get("main_scripts"))
+            assert d.get("max_players")==600
+            assert d.get("max_bots")==500
             PY
-            echo '========== PACKAGE SOURCE MARKER =========='
-            grep -nE 'NDRAZYY CITY v1.0|Walking citizens created|Moving traffic drivers created|Public vehicles created' /root/NDRAZYY_CITY_500/gamemodes/NDRAZYY_CITY.pwn
-            echo '========== PACKAGE INSTALLER CAPACITY =========='
-            grep -nE 'max_players|max_bots|main_scripts' /root/NDRAZYY_CITY_500/install.sh
-            echo '========== LIVE FILES AND BACKUPS =========='
-            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx" "$ROOT/config.json"
-            find /opt/omp-server/backups -maxdepth 2 -type f -printf '%p %s bytes\n' 2>/dev/null | tail -n 30
-            echo '========== UDP PORT =========='
-            ss -lunp | grep -E ':7777\b' || true
+            echo 'DEPLOY_VERIFY_SUCCESS'
