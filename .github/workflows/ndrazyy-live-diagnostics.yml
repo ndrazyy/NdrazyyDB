@@ -22,7 +22,7 @@ jobs:
           script: |
             set -Eeuo pipefail
             ROOT=/opt/omp-server/Server
-            START='2026-12-03 08:43:47'
+            START='2026-12-03 08:43:42'
             echo '========== SERVICE =========='
             systemctl is-active --quiet openmp
             systemctl status openmp --no-pager -l | head -n 14
