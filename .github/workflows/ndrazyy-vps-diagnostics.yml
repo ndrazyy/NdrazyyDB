@@ -1,4 +1,4 @@
-name: NDRAZYY CITY 500 Deep Diagnostics
+name: NDRAZYY CITY 500 Build, Deploy and Verify
 
 on:
   workflow_dispatch:
@@ -8,27 +8,166 @@ on:
       - '.github/workflows/ndrazyy-vps-diagnostics.yml'
 
 jobs:
-  inspect:
+  deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect NPC creation loop and startup order
+      - name: Batch NPC creation, compile, deploy with rollback and verify
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
           port: ${{ secrets.VPS_PORT || '22' }}
-          command_timeout: 5m
+          command_timeout: 15m
           script: |
-            set +e
+            set -Eeuo pipefail
+            ROOT=/opt/omp-server/Server
             PKG=/root/NDRAZYY_CITY_500
-            echo '========== INIT ORDER =========='
-            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '1,230p'
-            echo '========== VEHICLE CREATION =========='
-            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '740,840p'
-            echo '========== NPC CREATION =========='
-            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '840,935p'
-            echo '========== NPC API DECLARATIONS / NATIVES =========='
-            grep -nE '^native .*NPC_|^#include|NPC_Create|NPC_Spawn|NPC_Connect|NPC_SetPos|NPC_Move|NPC_IsValid|NPC_Destroy' "$PKG/gamemodes/NDRAZYY_CITY.pwn" | head -n 200
-            echo '========== QA REPORT =========='
-            cat "$PKG/QA_REPORT.txt"
+            TMP=/tmp/ndrazyy-city-preflight
+            mkdir -p "$TMP"
+            echo '========== 1. PATCH NPC CREATION INTO SAFE BATCHES =========='
+            cp -a "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$PKG/gamemodes/NDRAZYY_CITY.pwn.before-batch"
+            python3 - "$PKG/gamemodes/NDRAZYY_CITY.pwn" <<'PY'
+            import pathlib,re,sys
+            p=pathlib.Path(sys.argv[1])
+            s=p.read_text()
+            if "g_CitizenCreateIndex" in s or "CreateCityNPCBatch" in s:
+                raise SystemExit("Batch patch already present; refusing duplicate patch.")
+            s=s.replace("new g_CitizensCreated;","new g_CitizensCreated;\nnew g_CitizenCreateIndex;",1)
+            s=s.replace("new g_TrafficCreated;","new g_TrafficCreated;\nnew g_TrafficCreateIndex;",1)
+            citizen = r'''stock CreateCityNPCs()
+            {
+                g_CitizenCreateIndex = 0;
+                g_CitizensCreated = 0;
+                SetTimer("CreateCityNPCBatch", 100, false);
+                return 1;
+            }
+
+            public CreateCityNPCBatch()
+            {
+                for (new batch = 0; batch < 10 && g_CitizenCreateIndex < CITY_NPC_COUNT; batch++)
+                {
+                    new i = g_CitizenCreateIndex++;
+                    g_CityNPC[i] = INVALID_NPC_ID;
+                    g_NPCNextPoint[i] = 1;
+                    format(g_CitizenNames[i], 24, "NDZ_Warga_%04d", i + 1);
+                    new npcid = NPC_Create(g_CitizenNames[i]);
+                    if (!NPC_IsValid(npcid))
+                    {
+                        printf("[CITY NPC] Failed citizen %d; check max_bots and NPC capacity.", i + 1);
+                        continue;
+                    }
+                    g_CityNPC[i] = npcid;
+                    NPC_SetSkin(npcid, g_NPCSkins[i % sizeof g_NPCSkins]);
+                    NPC_Spawn(npcid);
+                    new route = i % NPC_ROUTE_COUNT;
+                    new Float:ox, Float:oy;
+                    CitizenOffset(i, ox, oy);
+                    NPC_SetPos(npcid, g_NPCPath[route][0][0] + ox, g_NPCPath[route][0][1] + oy, g_NPCPath[route][0][2]);
+                    SetTimerEx("StartCityNPCWalk", 1800 + (i * 25), false, "i", i);
+                    g_CitizensCreated++;
+                }
+                if (g_CitizenCreateIndex < CITY_NPC_COUNT)
+                    SetTimer("CreateCityNPCBatch", 100, false);
+                else
+                    printf("[NDRAZYY CITY] Walking citizens created: %d / %d", g_CitizensCreated, CITY_NPC_COUNT);
+                return 1;
+            }'''
+            traffic = r'''stock CreateCityTraffic()
+            {
+                g_TrafficCreateIndex = 0;
+                g_TrafficCreated = 0;
+                SetTimer("CreateCityTrafficBatch", 250, false);
+                return 1;
+            }
+
+            public CreateCityTrafficBatch()
+            {
+                for (new batch = 0; batch < 5 && g_TrafficCreateIndex < CITY_TRAFFIC_COUNT; batch++)
+                {
+                    new i = g_TrafficCreateIndex++;
+                    g_TrafficNPC[i] = INVALID_NPC_ID;
+                    g_TrafficVehicle[i] = INVALID_VEHICLE_ID;
+                    g_TrafficLeg[i] = 0;
+                    new route = i % TRAFFIC_ROUTE_COUNT;
+                    new slot = i / TRAFFIC_ROUTE_COUNT;
+                    new Float:t = (float(slot) + 0.5) / float(TRAFFIC_PER_ROUTE);
+                    new Float:x = g_TrafficRoutes[route][0] + (g_TrafficRoutes[route][3] - g_TrafficRoutes[route][0]) * t;
+                    new Float:y = g_TrafficRoutes[route][1] + (g_TrafficRoutes[route][4] - g_TrafficRoutes[route][1]) * t;
+                    new Float:z = g_TrafficRoutes[route][2];
+                    new model = g_TrafficModels[i % sizeof g_TrafficModels];
+                    new vehicleid = CreateVehicle(model, x, y, z, g_TrafficRoutes[route][6], random(126), random(126), -1);
+                    if (vehicleid == INVALID_VEHICLE_ID || vehicleid == 0)
+                    {
+                        printf("[CITY TRAFFIC] Vehicle creation failed for driver %d", i + 1);
+                        continue;
+                    }
+                    UnlockAndEnableVehicle(vehicleid);
+                    format(g_TrafficNames[i], 24, "NDZ_Driver_%03d", i + 1);
+                    new npcid = NPC_Create(g_TrafficNames[i]);
+                    if (!NPC_IsValid(npcid))
+                    {
+                        DestroyVehicle(vehicleid);
+                        printf("[CITY TRAFFIC] NPC creation failed for driver %d", i + 1);
+                        continue;
+                    }
+                    NPC_SetSkin(npcid, g_NPCSkins[(i * 3) % sizeof g_NPCSkins]);
+                    NPC_Spawn(npcid);
+                    if (!NPC_PutInVehicle(npcid, vehicleid, 0))
+                    {
+                        NPC_Destroy(npcid);
+                        DestroyVehicle(vehicleid);
+                        printf("[CITY TRAFFIC] Driver %d could not enter its vehicle", i + 1);
+                        continue;
+                    }
+                    g_TrafficNPC[i] = npcid;
+                    g_TrafficVehicle[i] = vehicleid;
+                    SetTimerEx("StartCityTraffic", 2500 + (i * 180), false, "i", i);
+                    g_TrafficCreated++;
+                }
+                if (g_TrafficCreateIndex < CITY_TRAFFIC_COUNT)
+                    SetTimer("CreateCityTrafficBatch", 250, false);
+                else
+                    printf("[NDRAZYY CITY] Moving traffic drivers created: %d / %d", g_TrafficCreated, CITY_TRAFFIC_COUNT);
+                return 1;
+            }'''
+            def replace_function(src, signature, next_signature, replacement):
+                start=src.find(signature)
+                if start<0: raise SystemExit("Missing function: "+signature)
+                end=src.find(next_signature,start)
+                if end<0: raise SystemExit("Missing next function: "+next_signature)
+                return src[:start]+replacement+"\n\n"+src[end:]
+            s=replace_function(s,"stock CreateCityNPCs()","public StartCityNPCWalk(",citizen)
+            s=replace_function(s,"stock CreateCityTraffic()","public StartCityTraffic(",traffic)
+            p.write_text(s)
+            print("Batch creation patch applied.")
+            PY
+            echo '========== 2. COMPILE TEST (TEMP FILE ONLY) =========='
+            cp "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$TMP/NDRAZYY_CITY.pwn"
+            cd "$ROOT"
+            export LD_LIBRARY_PATH="$ROOT/qawno${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ./qawno/pawncc "$TMP/NDRAZYY_CITY.pwn" -i"$ROOT/qawno/include" -o"$TMP/NDRAZYY_CITY.amx"
+            test -s "$TMP/NDRAZYY_CITY.amx"
+            ls -lh "$TMP/NDRAZYY_CITY.amx"
+            echo '========== 3. INSTALLER SAFETY CHECK =========='
+            grep -nE 'max_players|READY=0|seq 1 90|Walking citizens created|Moving traffic drivers created|Public vehicles created' "$PKG/install.sh"
+            grep -q 'READY=0' "$PKG/install.sh"
+            echo '========== 4. DEPLOY WITH AUTOMATIC ROLLBACK =========='
+            cd "$PKG"
+            bash ./install.sh
+            echo '========== 5. VERIFY LIVE SERVER =========='
+            systemctl is-active --quiet openmp
+            journalctl -u openmp -n 200 --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NPC|error|Error|warning|Warning' | tail -n 100 || true
+            ss -lunp | grep -E ':7777\b'
+            python3 - "$ROOT/config.json" <<'PY'
+            import json,sys
+            d=json.load(open(sys.argv[1]))
+            print("max_players =",d.get("max_players"))
+            print("max_bots =",d.get("max_bots"))
+            print("main_scripts =",d.get("pawn",{}).get("main_scripts"))
+            assert d.get("max_players") == 600
+            assert d.get("max_bots") == 500
+            assert d.get("pawn",{}).get("main_scripts") == ["NDRAZYY_CITY 1"]
+            PY
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
+            echo 'DEPLOY_VERIFY_SUCCESS'
