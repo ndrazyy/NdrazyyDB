@@ -18,13 +18,17 @@ jobs:
           script: |
             set +e
             echo '========== PACKAGE FILES =========='
-            find /root/NDRAZYY_CITY_500 -maxdepth 3 -type f -printf '%p %s bytes\\n' | sort
+            find /root/NDRAZYY_CITY_500 -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
             echo '========== INSTALLER FULL =========='
             cat /root/NDRAZYY_CITY_500/install.sh
             echo '========== SOURCE FULL =========='
             cat /root/NDRAZYY_CITY_500/gamemodes/NDRAZYY_CITY.pwn
-            echo '========== COMPILER =========='
-            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f \\( -name 'pawncc' -o -name 'pawnc' \\) -executable -print 2>/dev/null
+            echo '========== PAWNCC LOCATIONS =========='
+            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f -name pawncc -executable -print 2>/dev/null || true
+            echo '========== PAWNC LOCATIONS =========='
+            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f -name pawnc -executable -print 2>/dev/null || true
+            echo '========== QAWNO CONTENTS =========='
+            ls -lah /opt/omp-server/Server/qawno 2>&1
             echo '========== CURRENT SOURCE HEADER =========='
             sed -n '1,240p' /opt/omp-server/Server/gamemodes/NDRAZYY_CITY.pwn
             echo '========== SERVER FILES =========='
