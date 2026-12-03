@@ -11,7 +11,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify deployed gamemode, NPC totals, config permissions and UDP
+      - name: Verify 500 NPCs, vehicles, config, UDP and domain
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -22,10 +22,11 @@ jobs:
           script: |
             set -Eeuo pipefail
             ROOT=/opt/omp-server/Server
+            START='2026-12-03 08:43:47'
             echo '========== SERVICE =========='
             systemctl is-active --quiet openmp
-            systemctl status openmp --no-pager -l | head -n 16
-            echo '========== CONFIG PERMISSIONS =========='
+            systemctl status openmp --no-pager -l | head -n 14
+            echo '========== CONFIG =========='
             stat -c '%a %U:%G %n' "$ROOT/config.json"
             runuser -u svc-omp-server -- test -r "$ROOT/config.json"
             python3 - "$ROOT/config.json" <<'PY'
@@ -38,13 +39,21 @@ jobs:
             assert d.get("max_bots")==500
             assert d.get("pawn",{}).get("main_scripts")==["NDRAZYY_CITY 1"]
             PY
-            echo '========== GAMEMODE STARTUP AND NPC TOTALS =========='
-            journalctl -u openmp --since '2026-12-03 08:43:40' --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NDZ_Warga|NDZ_Driver|npc:join|error|Error|warning|Warning' | tail -n 160
-            echo '========== UNIQUE NPC JOIN COUNT =========='
-            COUNT=$(journalctl -u openmp --since '2026-12-03 08:43:40' --no-pager | grep -oE 'NDZ_(Warga|Driver)_[0-9]+' | sort -u | wc -l)
-            echo "unique_city_npc_names=$COUNT"
-            echo '========== UDP PORT =========='
-            ss -lunp | grep -E ':7777\\b'
-            echo '========== INSTALLED BUILD =========='
+            LOGS="$(journalctl -u openmp --since "$START" --no-pager)"
+            echo '========== GAMEMODE COUNTS =========='
+            echo "$LOGS" | grep -E 'NDRAZYY CITY v1.0|Walking citizens created|Moving traffic drivers created|Public vehicles created'
+            CITIZENS=$(printf '%s\n' "$LOGS" | grep -oE 'NDZ_Warga_[0-9]+' | sort -u | wc -l)
+            DRIVERS=$(printf '%s\n' "$LOGS" | grep -oE 'NDZ_Driver_[0-9]+' | sort -u | wc -l)
+            echo "unique_citizens=$CITIZENS"
+            echo "unique_traffic_drivers=$DRIVERS"
+            test "$CITIZENS" -eq 440
+            test "$DRIVERS" -eq 60
+            echo '========== UDP 7777 =========='
+            ss -lunp | grep ':7777'
+            echo '========== DOMAIN DNS =========='
+            getent ahostsv4 ndrazysamp.r-cloud.my.id || true
+            echo '========== FIREWALL =========='
+            ufw status | grep -E '7777|Status:' || true
+            echo '========== INSTALLED FILES =========='
             ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
-            echo 'FINAL_RUNTIME_CHECK_COMPLETE'
+            echo 'FINAL_RUNTIME_CHECK_SUCCESS'
