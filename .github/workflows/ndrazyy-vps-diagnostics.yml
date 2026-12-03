@@ -1,39 +1,31 @@
-name: NDRAZYY VPS Diagnostics
+name: NDRAZYY VPS Source Audit
 
 on:
   workflow_dispatch:
 
 jobs:
-  diagnostics:
+  audit:
     runs-on: ubuntu-latest
     steps:
-      - name: Collect VPS diagnostics
+      - name: Inspect source and compiler safely
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
           port: ${{ secrets.VPS_PORT || '22' }}
+          command_timeout: 10m
           script: |
-            mkdir -p /root/NDRAZYY_DIAGNOSA
-            {
-              echo '========== WAKTU =========='
-              date
-              echo '========== SERVICE =========='
-              systemctl status openmp --no-pager -l
-              echo '========== LOG SERVER =========='
-              journalctl -u openmp -n 180 --no-pager
-              echo '========== CONFIG =========='
-              cd /opt/omp-server/Server
-              grep -A 8 -B 3 'main_scripts' config.json
-              echo '========== INSTALLER =========='
-              cd /root/NDRAZYY_CITY_500
-              grep -n -E 'marker|Gamemode|Walking citizens|Moving traffic|FULLPACK|grep' install.sh
-              echo '========== FILE GAMEMODE =========='
-              ls -lh /opt/omp-server/Server/gamemodes/NDRAZYY_CITY.*
-              echo '========== SOURCE MARKERS =========='
-              grep -n -E 'Walking citizens|Moving traffic|FULLPACK|CreateCityNPCs|OnGameModeInit' gamemodes/NDRAZYY_CITY.pwn
-              echo '========== PORT =========='
-              ss -lunp | grep 7777 || true
-            } > /root/NDRAZYY_DIAGNOSA/hasil.txt 2>&1
-            cat /root/NDRAZYY_DIAGNOSA/hasil.txt
+            set +e
+            echo '========== PACKAGE FILES =========='
+            find /root/NDRAZYY_CITY_500 -maxdepth 3 -type f -printf '%p %s bytes\\n' | sort
+            echo '========== INSTALLER FULL =========='
+            cat /root/NDRAZYY_CITY_500/install.sh
+            echo '========== SOURCE FULL =========='
+            cat /root/NDRAZYY_CITY_500/gamemodes/NDRAZYY_CITY.pwn
+            echo '========== COMPILER =========='
+            find /opt/omp-server /root/NDRAZYY_CITY_500 -type f \\( -name 'pawncc' -o -name 'pawnc' \\) -executable -print 2>/dev/null
+            echo '========== CURRENT SOURCE HEADER =========='
+            sed -n '1,240p' /opt/omp-server/Server/gamemodes/NDRAZYY_CITY.pwn
+            echo '========== SERVER FILES =========='
+            ls -lah /opt/omp-server/Server/gamemodes
