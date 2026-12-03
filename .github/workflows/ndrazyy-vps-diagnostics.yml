@@ -32,7 +32,13 @@ jobs:
             p=pathlib.Path(sys.argv[1])
             s=p.read_text()
             if "g_CitizenCreateIndex" in s or "CreateCityNPCBatch" in s:
-                raise SystemExit("Batch patch already present; refusing duplicate patch.")
+                if "g_CitizenCreateIndex" in s and "CreateCityNPCBatch" in s and "CreateCityTrafficBatch" in s:
+                    if "forward CreateCityNPCBatch();" not in s:
+                        s=s.replace("#include <open.mp>", "#include <open.mp>"+chr(10)+chr(10)+"forward CreateCityNPCBatch();"+chr(10)+"forward CreateCityTrafficBatch();", 1)
+                        p.write_text(s)
+                    print("Batch creation patch already present.")
+                    raise SystemExit(0)
+                raise SystemExit("Partial batch patch found; refusing unsafe edit.")
             s=s.replace("#include <open.mp>", "#include <open.mp>"+chr(10)+chr(10)+"forward CreateCityNPCBatch();"+chr(10)+"forward CreateCityTrafficBatch();", 1)
             s=s.replace("new g_CitizensCreated;","new g_CitizensCreated;\nnew g_CitizenCreateIndex;",1)
             s=s.replace("new g_TrafficCreated;","new g_TrafficCreated;\nnew g_TrafficCreateIndex;",1)
