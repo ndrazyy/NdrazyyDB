@@ -1,4 +1,4 @@
-name: NDRAZYY CITY 500 Deploy and Verify
+name: NDRAZYY CITY 500 Startup Diagnostics
 
 on:
   workflow_dispatch:
@@ -8,65 +8,39 @@ on:
       - '.github/workflows/ndrazyy-vps-diagnostics.yml'
 
 jobs:
-  deploy:
+  diagnose:
     runs-on: ubuntu-latest
     steps:
-      - name: Preflight, deploy with rollback, and verify
+      - name: Read rollback and startup logs only
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
           port: ${{ secrets.VPS_PORT || '22' }}
-          command_timeout: 15m
+          command_timeout: 5m
           script: |
-            set -Eeuo pipefail
+            set +e
             ROOT=/opt/omp-server/Server
-            PKG=/root/NDRAZYY_CITY_500
-            TMP=/tmp/ndrazyy-city-preflight
-            mkdir -p "$TMP"
-            echo '========== 1. COMPILE PREFLIGHT =========='
-            cp "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$TMP/NDRAZYY_CITY.pwn"
-            cd "$ROOT"
-            export LD_LIBRARY_PATH="$ROOT/qawno${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            ./qawno/pawncc "$TMP/NDRAZYY_CITY.pwn" -i"$ROOT/qawno/include" -o"$TMP/NDRAZYY_CITY.amx"
-            test -s "$TMP/NDRAZYY_CITY.amx"
-            ls -lh "$TMP/NDRAZYY_CITY.amx"
-            echo '========== 2. RESERVE 100 HUMAN SLOTS =========='
-            cp -a "$PKG/install.sh" "$PKG/install.sh.predeploy-backup"
-            python3 - "$PKG/install.sh" <<'PY'
-            import pathlib, sys
-            p = pathlib.Path(sys.argv[1])
-            s = p.read_text()
-            old = "data['max_players'] = 504"
-            new = "data['max_players'] = 600"
-            if old in s:
-                s = s.replace(old, new, 1)
-            elif new not in s:
-                raise SystemExit("Tidak menemukan baris max_players installer; batal demi keamanan.")
-            p.write_text(s)
-            PY
-            grep -n "max_players" "$PKG/install.sh"
-            echo '========== 3. INSTALL (AUTO-ROLLBACK ENABLED) =========='
-            cd "$PKG"
-            bash ./install.sh
-            echo '========== 4. POST-INSTALL VERIFICATION =========='
-            systemctl is-active --quiet openmp
-            systemctl status openmp --no-pager -l | tail -n 18
-            echo '--- NPC AND VEHICLE STARTUP LOGS ---'
-            journalctl -u openmp -n 120 --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NPC|error|Error|warning|Warning' | tail -n 60 || true
-            echo '--- UDP 7777 ---'
-            ss -lunp | grep -E ':7777\b' || true
-            echo '--- INSTALLED AMX ---'
-            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.amx"
-            echo '--- CONFIG CAPACITY ---'
+            echo '========== SERVICE =========='
+            systemctl status openmp --no-pager -l
+            echo '========== RECENT JOURNAL =========='
+            journalctl -u openmp -n 240 --no-pager
+            echo '========== CURRENT CONFIG =========='
             python3 - "$ROOT/config.json" <<'PY'
-            import json, sys
+            import json,sys
             d=json.load(open(sys.argv[1]))
-            print("max_players =", d.get("max_players"))
-            print("max_bots =", d.get("max_bots"))
-            print("main_scripts =", d.get("pawn",{}).get("main_scripts"))
-            assert d.get("max_players") == 600
-            assert d.get("max_bots") == 500
+            print("max_players:",d.get("max_players"))
+            print("max_bots:",d.get("max_bots"))
+            print("pawn:",d.get("pawn"))
+            print("npc:",d.get("npc"))
             PY
-            echo 'DEPLOY_VERIFY_SUCCESS'
+            echo '========== PACKAGE SOURCE MARKER =========='
+            grep -nE 'NDRAZYY CITY v1.0|Walking citizens created|Moving traffic drivers created|Public vehicles created' /root/NDRAZYY_CITY_500/gamemodes/NDRAZYY_CITY.pwn
+            echo '========== PACKAGE INSTALLER CAPACITY =========='
+            grep -nE 'max_players|max_bots|main_scripts' /root/NDRAZYY_CITY_500/install.sh
+            echo '========== LIVE FILES AND BACKUPS =========='
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx" "$ROOT/config.json"
+            find /opt/omp-server/backups -maxdepth 2 -type f -printf '%p %s bytes\n' 2>/dev/null | tail -n 30
+            echo '========== UDP PORT =========='
+            ss -lunp | grep -E ':7777\b' || true
