@@ -11,7 +11,7 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect actual open.mp runtime paths and gamemode load errors
+      - name: Inspect NPC creation loop and startup order
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -21,33 +21,14 @@ jobs:
           command_timeout: 5m
           script: |
             set +e
-            ROOT=/opt/omp-server/Server
             PKG=/root/NDRAZYY_CITY_500
-            echo '========== SYSTEMD EXECUTION =========='
-            systemctl show openmp -p ExecStart -p WorkingDirectory -p User -p FragmentPath
-            systemctl cat openmp
-            echo '========== PROCESS =========='
-            PID=$(systemctl show -p MainPID --value openmp)
-            echo "PID=$PID"
-            if [ "$PID" != 0 ]; then
-              readlink -f "/proc/$PID/cwd"
-              tr '\0' ' ' < "/proc/$PID/cmdline"; echo
-            fi
-            echo '========== CONFIG AND GAMEMODE FILES =========='
-            python3 - "$ROOT/config.json" <<'PY'
-            import json,sys
-            d=json.load(open(sys.argv[1]))
-            print("config path",sys.argv[1])
-            print("pawn",d.get("pawn"))
-            print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
-            PY
-            find "$ROOT" -maxdepth 3 \( -name 'config.json' -o -name 'NDRAZYY_CITY.amx' -o -name 'NDRAZYY_CITY.pwn' \) -printf '%p %s bytes\n'
-            echo '========== OPEN.MP LOG FILES =========='
-            find "$ROOT" -maxdepth 3 -type f \( -iname '*.log' -o -path '*/logs/*' \) -printf '%p %s bytes\n' | tail -n 80
-            echo '========== JOURNAL GAMEMODE FILTER =========='
-            journalctl -u openmp --since '2026-12-03 08:27:20' --until '2026-12-03 08:31:00' --no-pager | grep -iE 'pawn|script|gamemode|amx|error|warning|loaded|loading|NDRAZYY|npc|component|port' | tail -n 180
-            echo '========== SOURCE INIT =========='
-            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '160,225p'
-            echo '========== INSTALLER RESTORE CHECK =========='
-            cat /opt/omp-server/NDRAZYY_CITY_LAST_BACKUP 2>/dev/null
-            echo '========== COMPLETE =========='
+            echo '========== INIT ORDER =========='
+            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '1,230p'
+            echo '========== VEHICLE CREATION =========='
+            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '740,840p'
+            echo '========== NPC CREATION =========='
+            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '840,935p'
+            echo '========== NPC API DECLARATIONS / NATIVES =========='
+            grep -nE '^native .*NPC_|^#include|NPC_Create|NPC_Spawn|NPC_Connect|NPC_SetPos|NPC_Move|NPC_IsValid|NPC_Destroy' "$PKG/gamemodes/NDRAZYY_CITY.pwn" | head -n 200
+            echo '========== QA REPORT =========='
+            cat "$PKG/QA_REPORT.txt"
