@@ -11,7 +11,7 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Read live open.mp status and NPC creation logs
+      - name: Read active build and Pawn loader diagnostics
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -22,17 +22,23 @@ jobs:
           script: |
             set +e
             ROOT=/opt/omp-server/Server
-            echo '========== LIVE SERVICE =========='
+            PKG=/root/NDRAZYY_CITY_500
+            echo '========== SERVICE =========='
             systemctl status openmp --no-pager -l
-            echo '========== LIVE CONFIG =========='
+            echo '========== CONFIG =========='
             python3 - "$ROOT/config.json" <<'PY'
             import json,sys
             d=json.load(open(sys.argv[1]))
             print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
-            print("main_scripts",d.get("pawn",{}).get("main_scripts"))
+            print("pawn",d.get("pawn"))
             PY
-            echo '========== CURRENT GAMEMODE FILES =========='
-            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
-            echo '========== LATEST OPEN.MP LOG =========='
-            journalctl -u openmp -n 200 --no-pager | grep -iE 'NDRAZYY|NPC|citizen|traffic|error|warning|pawn|script|gamemode|port|started|failed' | tail -n 120
-            echo '========== COMPLETE =========='
+            echo '========== SOURCE HEADER =========='
+            nl -ba "$ROOT/gamemodes/NDRAZYY_CITY.pwn" | sed -n '1,100p'
+            echo '========== AMX STRINGS =========='
+            strings "$ROOT/gamemodes/NDRAZYY_CITY.amx" | grep -iE 'NDRAZYY|OnGameModeInit|CreateCity|NPC|error|citizen|traffic' | head -n 100
+            echo '========== SOURCE AND AMX HASH =========='
+            sha256sum "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
+            echo '========== RECENT PAWN LOGS =========='
+            journalctl -u openmp --since '-5 minutes' --no-pager | grep -iE 'pawn|script|gamemode|amx|NDRAZYY|NPC|error|warning|failed|loaded|loading' | tail -n 160
+            echo '========== PACKAGE PATCH CHECK =========='
+            grep -nE 'g_CitizenCreateIndex|CreateCityNPCBatch|g_TrafficCreateIndex|CreateCityTrafficBatch' "$ROOT/gamemodes/NDRAZYY_CITY.pwn"
