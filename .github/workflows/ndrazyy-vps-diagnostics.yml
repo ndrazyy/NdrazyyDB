@@ -2,6 +2,10 @@ name: NDRAZYY CITY 500 Preflight
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ndrazyy-vps-diagnostics.yml'
 
 jobs:
   preflight:
@@ -24,7 +28,7 @@ jobs:
             cp "$PKG/gamemodes/NDRAZYY_CITY.pwn" "$TMP/NDRAZYY_CITY.pwn"
             echo '========== PACKAGE QA REPORT =========='
             cat "$PKG/QA_REPORT.txt"
-            echo '========== FUNCTION DUPLICATE COUNTS =========='
+            echo '========== DUPLICATE FUNCTION NAMES =========='
             grep -nE '^(public |stock )?[A-Za-z_][A-Za-z0-9_]*\([^;]*\)$' "$TMP/NDRAZYY_CITY.pwn" | sort
             echo '========== COMPILER TEST (TEMP ONLY) =========='
             cd "$ROOT"
