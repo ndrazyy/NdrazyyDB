@@ -42,7 +42,7 @@ jobs:
             LOGS="$(journalctl -u openmp --since "$START" --no-pager)"
             echo '========== GAMEMODE COUNTS =========='
             echo "$LOGS" | grep -E 'NDRAZYY CITY v1.0|Walking citizens created|Moving traffic drivers created|Public vehicles created'
-            CITIZENS=$(printf '%s\n' "$LOGS" | grep -oE 'NDZ_Warga_[0-9]+' | sort -u | wc -l)
+            CITIZENS=$(printf '%s\n' "$LOGS" | grep -oE 'NDZ_Warga_[0-9]{4}' | sort -u | wc -l)
             DRIVERS=$(printf '%s\n' "$LOGS" | grep -oE 'NDZ_Driver_[0-9]+' | sort -u | wc -l)
             echo "unique_citizens=$CITIZENS"
             echo "unique_traffic_drivers=$DRIVERS"
