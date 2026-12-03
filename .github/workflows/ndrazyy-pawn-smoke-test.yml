@@ -1,0 +1,72 @@
+name: NDRAZYY Pawn Runtime Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ndrazyy-pawn-smoke-test.yml'
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test minimal AMX loading and restore original server automatically
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: ${{ secrets.VPS_PORT || '22' }}
+          command_timeout: 5m
+          script: |
+            set -Eeuo pipefail
+            ROOT=/opt/omp-server/Server
+            TMP=/tmp/ndrazyy-pawn-smoke
+            mkdir -p "$TMP"
+            cp -a "$ROOT/config.json" "$TMP/config.json.backup"
+            restore_server() {
+              cp -a "$TMP/config.json.backup" "$ROOT/config.json"
+              systemctl restart openmp || true
+            }
+            trap restore_server EXIT
+            cat > "$TMP/NDRAZYY_TEST.pwn" <<'PAWN'
+            #include <open.mp>
+            public OnGameModeInit()
+            {
+                print("[NDRAZYY SMOKE] MINIMAL AMX LOADED");
+                SetGameModeText("NDRAZYY Smoke Test");
+                AddPlayerClass(0, 1958.3783, 1343.1572, 15.3746, 269.1425, WEAPON:0, 0, WEAPON:0, 0, WEAPON:0, 0);
+                return 1;
+            }
+            PAWN
+            cd "$ROOT"
+            export LD_LIBRARY_PATH="$ROOT/qawno${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ./qawno/pawncc "$TMP/NDRAZYY_TEST.pwn" -i"$ROOT/qawno/include" -o"$ROOT/gamemodes/NDRAZYY_TEST.amx"
+            test -s "$ROOT/gamemodes/NDRAZYY_TEST.amx"
+            chown svc-omp-server:svc-omp-server "$ROOT/gamemodes/NDRAZYY_TEST.amx"
+            python3 - "$ROOT/config.json" <<'PY'
+            import json,os,sys,tempfile
+            p=sys.argv[1]
+            d=json.load(open(p))
+            d.setdefault("pawn",{})["main_scripts"]=["NDRAZYY_TEST 1"]
+            fd,t=tempfile.mkstemp(dir=os.path.dirname(p),prefix=".smoke.",suffix=".json")
+            with os.fdopen(fd,"w") as f: json.dump(d,f,indent=2)
+            os.replace(t,p)
+            PY
+            START=$(date --iso-8601=seconds)
+            systemctl restart openmp
+            sleep 8
+            echo '========== MINIMAL SCRIPT RESULT =========='
+            journalctl -u openmp --since "$START" --no-pager | grep -E 'NDRAZYY SMOKE|Pawn|pawn|error|Error|failed|Failed|Legacy Network' || true
+            if journalctl -u openmp --since "$START" --no-pager | grep -q 'NDRAZYY SMOKE.*MINIMAL AMX LOADED'; then
+              echo 'SMOKE_TEST_PASS'
+            else
+              echo 'SMOKE_TEST_FAIL'
+            fi
+            echo '========== RESTORE ORIGINAL CONFIG AND SERVER =========='
+            restore_server
+            trap - EXIT
+            systemctl is-active --quiet openmp
+            journalctl -u openmp -n 30 --no-pager | grep -E 'FULLPACK V2|NDRAZYY CITY ROLEPLAY|Legacy Network' | tail -n 12 || true
+            echo 'ORIGINAL_SERVER_RESTORED'
