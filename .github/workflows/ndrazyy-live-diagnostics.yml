@@ -1,4 +1,4 @@
-name: NDRAZYY Live Runtime Check
+name: NDRAZYY Final Runtime Verification
 
 on:
   workflow_dispatch:
@@ -8,10 +8,10 @@ on:
       - '.github/workflows/ndrazyy-live-diagnostics.yml'
 
 jobs:
-  inspect:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Read active build and Pawn loader diagnostics
+      - name: Verify deployed gamemode, NPC totals, config permissions and UDP
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -20,25 +20,31 @@ jobs:
           port: ${{ secrets.VPS_PORT || '22' }}
           command_timeout: 5m
           script: |
-            set +e
+            set -Eeuo pipefail
             ROOT=/opt/omp-server/Server
-            PKG=/root/NDRAZYY_CITY_500
             echo '========== SERVICE =========='
-            systemctl status openmp --no-pager -l
-            echo '========== CONFIG =========='
+            systemctl is-active --quiet openmp
+            systemctl status openmp --no-pager -l | head -n 16
+            echo '========== CONFIG PERMISSIONS =========='
+            stat -c '%a %U:%G %n' "$ROOT/config.json"
+            runuser -u svc-omp-server -- test -r "$ROOT/config.json"
             python3 - "$ROOT/config.json" <<'PY'
             import json,sys
             d=json.load(open(sys.argv[1]))
-            print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
-            print("pawn",d.get("pawn"))
+            print("max_players",d.get("max_players"))
+            print("max_bots",d.get("max_bots"))
+            print("main_scripts",d.get("pawn",{}).get("main_scripts"))
+            assert d.get("max_players")==600
+            assert d.get("max_bots")==500
+            assert d.get("pawn",{}).get("main_scripts")==["NDRAZYY_CITY 1"]
             PY
-            echo '========== SOURCE HEADER =========='
-            nl -ba "$ROOT/gamemodes/NDRAZYY_CITY.pwn" | sed -n '1,100p'
-            echo '========== AMX STRINGS =========='
-            strings "$ROOT/gamemodes/NDRAZYY_CITY.amx" | grep -iE 'NDRAZYY|OnGameModeInit|CreateCity|NPC|error|citizen|traffic' | head -n 100
-            echo '========== SOURCE AND AMX HASH =========='
-            sha256sum "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
-            echo '========== RECENT PAWN LOGS =========='
-            journalctl -u openmp --since '-5 minutes' --no-pager | grep -iE 'pawn|script|gamemode|amx|NDRAZYY|NPC|error|warning|failed|loaded|loading' | tail -n 160
-            echo '========== PACKAGE PATCH CHECK =========='
-            grep -nE 'g_CitizenCreateIndex|CreateCityNPCBatch|g_TrafficCreateIndex|CreateCityTrafficBatch' "$ROOT/gamemodes/NDRAZYY_CITY.pwn"
+            echo '========== GAMEMODE STARTUP AND NPC TOTALS =========='
+            journalctl -u openmp --since '2026-12-03 08:43:40' --no-pager | grep -E 'NDRAZYY CITY|Walking citizens|Moving traffic|Public vehicles|NDZ_Warga|NDZ_Driver|npc:join|error|Error|warning|Warning' | tail -n 160
+            echo '========== UNIQUE NPC JOIN COUNT =========='
+            COUNT=$(journalctl -u openmp --since '2026-12-03 08:43:40' --no-pager | grep -oE 'NDZ_(Warga|Driver)_[0-9]+' | sort -u | wc -l)
+            echo "unique_city_npc_names=$COUNT"
+            echo '========== UDP PORT =========='
+            ss -lunp | grep -E ':7777\\b'
+            echo '========== INSTALLED BUILD =========='
+            ls -lh "$ROOT/gamemodes/NDRAZYY_CITY.pwn" "$ROOT/gamemodes/NDRAZYY_CITY.amx"
+            echo 'FINAL_RUNTIME_CHECK_COMPLETE'
