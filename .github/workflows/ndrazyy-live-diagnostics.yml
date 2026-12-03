@@ -53,8 +53,12 @@ jobs:
             echo '========== DOMAIN DNS =========='
             DNS_IPS=$(getent ahostsv4 ndrazysamp.r-cloud.my.id | awk '{print $1}' | sort -u)
             echo "resolved_domain_ips=$DNS_IPS"
-            printf '%s\\n' "$DNS_IPS" | grep -qx '168.144.39.173'
-            echo 'DOMAIN_POINTS_TO_VPS'
+            if [[ "$DNS_IPS" == *"168.144.39.173"* ]]; then
+              echo 'DOMAIN_POINTS_TO_VPS'
+            else
+              echo 'DOMAIN_DOES_NOT_MATCH_VPS'
+              exit 1
+            fi
             echo '========== FIREWALL =========='
             ufw status | grep -E '7777|Status:' || true
             echo '========== INSTALLED FILES =========='
