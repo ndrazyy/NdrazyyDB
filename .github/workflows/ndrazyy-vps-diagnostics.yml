@@ -11,7 +11,7 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect installer paths, Pawn startup and rollback state
+      - name: Inspect actual open.mp runtime paths and gamemode load errors
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -23,22 +23,31 @@ jobs:
             set +e
             ROOT=/opt/omp-server/Server
             PKG=/root/NDRAZYY_CITY_500
-            echo '========== SERVICE AND LIVE CONFIG =========='
-            systemctl is-active openmp
+            echo '========== SYSTEMD EXECUTION =========='
+            systemctl show openmp -p ExecStart -p WorkingDirectory -p User -p FragmentPath
+            systemctl cat openmp
+            echo '========== PROCESS =========='
+            PID=$(systemctl show -p MainPID --value openmp)
+            echo "PID=$PID"
+            if [ "$PID" != 0 ]; then
+              readlink -f "/proc/$PID/cwd"
+              tr '\0' ' ' < "/proc/$PID/cmdline"; echo
+            fi
+            echo '========== CONFIG AND GAMEMODE FILES =========='
             python3 - "$ROOT/config.json" <<'PY'
             import json,sys
             d=json.load(open(sys.argv[1]))
-            print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
+            print("config path",sys.argv[1])
             print("pawn",d.get("pawn"))
+            print("max_players",d.get("max_players"),"max_bots",d.get("max_bots"))
             PY
-            echo '========== INSTALLER FULL CONTENT =========='
-            nl -ba "$PKG/install.sh" | sed -n '1,240p'
-            echo '========== SOURCE STARTUP / FILE WRITES =========='
-            grep -nE 'OnGameModeInit|OnFilterScriptInit|OnGameModeExit|print\(|printf\(|CreateCity|CreateCitizens|CreateTraffic|SetGameModeText|main_scripts|NPC_Create|NPC_Connect|ConnectNPC' "$PKG/gamemodes/NDRAZYY_CITY.pwn" | head -n 220
-            echo '========== PACKAGE FILE TREE =========='
-            find "$PKG" -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
-            echo '========== INSTALLED AND PACKAGE AMX =========='
-            ls -lh "$ROOT/gamemodes/"*NDRAZYY* "$PKG/gamemodes/"* 2>/dev/null
-            echo '========== RECENT SERVER LOG =========='
-            journalctl -u openmp -n 100 --no-pager | tail -n 100
-            echo '========== NO MODIFICATIONS PERFORMED =========='
+            find "$ROOT" -maxdepth 3 \( -name 'config.json' -o -name 'NDRAZYY_CITY.amx' -o -name 'NDRAZYY_CITY.pwn' \) -printf '%p %s bytes\n'
+            echo '========== OPEN.MP LOG FILES =========='
+            find "$ROOT" -maxdepth 3 -type f \( -iname '*.log' -o -path '*/logs/*' \) -printf '%p %s bytes\n' | tail -n 80
+            echo '========== JOURNAL GAMEMODE FILTER =========='
+            journalctl -u openmp --since '2026-12-03 08:27:20' --until '2026-12-03 08:31:00' --no-pager | grep -iE 'pawn|script|gamemode|amx|error|warning|loaded|loading|NDRAZYY|npc|component|port' | tail -n 180
+            echo '========== SOURCE INIT =========='
+            nl -ba "$PKG/gamemodes/NDRAZYY_CITY.pwn" | sed -n '160,225p'
+            echo '========== INSTALLER RESTORE CHECK =========='
+            cat /opt/omp-server/NDRAZYY_CITY_LAST_BACKUP 2>/dev/null
+            echo '========== COMPLETE =========='
