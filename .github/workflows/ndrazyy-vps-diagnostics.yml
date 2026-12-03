@@ -31,7 +31,7 @@ jobs:
             import pathlib,re,sys
             p=pathlib.Path(sys.argv[1])
             s=p.read_text()
-            s=s.replace("#include <open.mp>", "#include <open.mp>\\n\\nforward CreateCityNPCBatch();\\nforward CreateCityTrafficBatch();", 1)
+            s=s.replace("#include <open.mp>", "#include <open.mp>"+chr(10)+chr(10)+"forward CreateCityNPCBatch();"+chr(10)+"forward CreateCityTrafficBatch();", 1)
             if "g_CitizenCreateIndex" in s or "CreateCityNPCBatch" in s:
                 raise SystemExit("Batch patch already present; refusing duplicate patch.")
             s=s.replace("new g_CitizensCreated;","new g_CitizensCreated;\nnew g_CitizenCreateIndex;",1)
@@ -161,7 +161,7 @@ jobs:
             needle="os.replace(tmp, path)"
             if "os.chmod(tmp, 0o644)" not in s:
                 if needle not in s: raise SystemExit("Config atomic-write section not found; abort.")
-                s=s.replace(needle, "os.chmod(tmp, 0o644)\\n"+needle, 1)
+                s=s.replace(needle, "os.chmod(tmp, 0o644)"+chr(10)+needle, 1)
             p.write_text(s)
             PY
             grep -nE 'os.chmod|os.replace' "$PKG/install.sh"
